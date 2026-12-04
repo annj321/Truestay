@@ -8,9 +8,11 @@ import '@geoman-io/leaflet-geoman-free/dist/leaflet-geoman.css';
 import * as turf from '@turf/turf';
 
 import {
+  AmenityCategory,
   FavoriteHotel,
   Hotel,
   LocalStation,
+  NearbyAmenity,
   SearchCandidate,
   TargetLocation,
 } from '../types/truestay';
@@ -19,15 +21,26 @@ import {
   normalizeSearchKeyword,
   reverseGeocode,
 } from '../utils/geo';
+import { fetchNearbyAmenities } from '../utils/overpass';
 import TopSearchBar from './TopSearchBar';
 import HotelSidebar from './HotelSidebar';
 
 const FAVORITES_STORAGE_KEY = 'truestay_favorites_v1';
 
+const CATEGORY_EMOJI: Record<AmenityCategory, string> = {
+  convenience: '🏪',
+  supermarket: '🛒',
+  transit: '🚇',
+  food: '☕',
+  parking: '🅿️',
+};
+
 export default function TrueStayMap() {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
+  const amenitiesLayerRef = useRef<L.LayerGroup | null>(null);
+  const radarCircleRef = useRef<L.Circle | null>(null);
   const currentPolygonLayerRef = useRef<L.Layer | null>(null);
   const allHotelsRef = useRef<Hotel[]>([]);
   const localStationsRef = useRef<LocalStation[]>([]);
@@ -52,9 +65,26 @@ export default function TrueStayMap() {
   const [activeHotelId, setActiveHotelId] = useState<string | null>(null);
   const [activeDistance, setActiveDistance] = useState<string | null>(null);
 
+  // 周邊設施雷達狀態
+  const [activeAmenityCategory, setActiveAmenityCategory] =
+    useState<AmenityCategory | null>(null);
+  const [nearbyAmenities, setNearbyAmenities] = useState<NearbyAmenity[]>([]);
+  const [isLoadingAmenities, setIsLoadingAmenities] = useState(false);
+  const [amenityError, setAmenityError] = useState<string | null>(null);
+
   function updateTargetLocation(next: TargetLocation | null) {
     targetLocationRef.current = next;
     setTargetLocation(next);
+  }
+
+  function clearAmenityRadar() {
+    amenitiesLayerRef.current?.clearLayers();
+    radarCircleRef.current?.remove();
+    radarCircleRef.current = null;
+    setActiveAmenityCategory(null);
+    setNearbyAmenities([]);
+    setAmenityError(null);
+    setIsLoadingAmenities(false);
   }
 
   // 載入已儲存的收藏清單（localStorage）
@@ -158,6 +188,7 @@ export default function TrueStayMap() {
     markersLayerRef.current?.clearLayers();
     activeHotelMarkerRef.current?.remove();
     distanceLineRef.current?.remove();
+    clearAmenityRadar();
     activeHotelRef.current = null;
     setSelectedHotels([]);
     setHasDrawnArea(false);
@@ -223,6 +254,7 @@ export default function TrueStayMap() {
     activeHotelRef.current = null;
     activeHotelMarkerRef.current?.remove();
     distanceLineRef.current?.remove();
+    clearAmenityRadar();
 
     markersLayerRef.current?.clearLayers();
     inside.forEach((h) => addHotelBlueMarker(h));
@@ -318,6 +350,76 @@ export default function TrueStayMap() {
       .openTooltip();
   }
 
+  // 呼叫 Overpass API 掃描飯店周邊 500m 設施
+  async function handleSearchAmenities(hotel: Hotel, category: AmenityCategory) {
+    if (!mapRef.current) return;
+
+    // 再點一次同類別就收起雷達
+    if (activeAmenityCategory === category) {
+      clearAmenityRadar();
+      return;
+    }
+
+    amenitiesLayerRef.current?.clearLayers();
+    radarCircleRef.current?.remove();
+
+    setActiveAmenityCategory(category);
+    setNearbyAmenities([]);
+    setAmenityError(null);
+    setIsLoadingAmenities(true);
+
+    // 畫出 500 公尺雷達圓圈
+    radarCircleRef.current = L.circle([hotel.lat, hotel.lng], {
+      radius: 500,
+      color: '#4f46e5',
+      fillColor: '#6366f1',
+      fillOpacity: 0.08,
+      dashArray: '5, 5',
+      weight: 1.5,
+      interactive: false,
+    }).addTo(mapRef.current);
+
+    mapRef.current.fitBounds(radarCircleRef.current.getBounds(), {
+      padding: [30, 30],
+    });
+
+    try {
+      const items = await fetchNearbyAmenities(hotel.lat, hotel.lng, category, 500);
+      setNearbyAmenities(items);
+
+      const emoji = CATEGORY_EMOJI[category];
+      items.forEach((item) => {
+        const icon = L.divIcon({
+          className: '',
+          html: `
+            <div style="
+              width: 24px; height: 24px;
+              background: #ffffff;
+              border: 2px solid #4f46e5;
+              border-radius: 50%;
+              display: flex; align-items: center; justify-content: center;
+              font-size: 13px;
+              box-shadow: 0 2px 5px rgba(0,0,0,0.3);
+            ">${emoji}</div>
+          `,
+          iconSize: [24, 24],
+          iconAnchor: [12, 12],
+        });
+
+        L.marker([item.lat, item.lng], { icon, zIndexOffset: 800 })
+          .bindTooltip(`${emoji} ${item.name}（${Math.round(item.distance)}m）`, {
+            direction: 'top',
+            offset: [0, -12],
+          })
+          .addTo(amenitiesLayerRef.current!);
+      });
+    } catch (err: any) {
+      setAmenityError(err?.message || '查詢失敗，請稍後再試');
+    } finally {
+      setIsLoadingAmenities(false);
+    }
+  }
+
   function focusTargetLocation(
     lat: number,
     lng: number,
@@ -402,6 +504,7 @@ export default function TrueStayMap() {
     }).addTo(map);
 
     markersLayerRef.current = L.layerGroup().addTo(map);
+    amenitiesLayerRef.current = L.layerGroup().addTo(map);
 
     map.pm.addControls({
       position: 'topleft',
@@ -455,6 +558,7 @@ export default function TrueStayMap() {
       markersLayerRef.current?.clearLayers();
       activeHotelMarkerRef.current?.remove();
       distanceLineRef.current?.remove();
+      clearAmenityRadar();
       activeHotelRef.current = null;
       setSelectedHotels([]);
       setHasDrawnArea(false);
@@ -586,6 +690,11 @@ export default function TrueStayMap() {
   function handleSelectHotel(hotel: Hotel, fromMap = false) {
     if (!mapRef.current) return;
 
+    // 切換飯店時清除上一間的雷達結果
+    if (activeHotelRef.current?.id !== hotel.id) {
+      clearAmenityRadar();
+    }
+
     setActiveHotelId(hotel.id);
     activeHotelRef.current = hotel;
     renderActiveHotelVisuals(hotel, targetLocationRef.current);
@@ -647,6 +756,11 @@ export default function TrueStayMap() {
           onUpdateFavoriteNote={updateFavoriteNote}
           onExpandPolygon={handleExpandPolygon}
           onClearDrawnSelection={clearDrawnSelection}
+          activeAmenityCategory={activeAmenityCategory}
+          nearbyAmenities={nearbyAmenities}
+          isLoadingAmenities={isLoadingAmenities}
+          amenityError={amenityError}
+          onSearchAmenities={handleSearchAmenities}
         />
       </div>
     </div>

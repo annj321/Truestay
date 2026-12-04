@@ -37,3 +37,13 @@ export interface SearchCandidate {
   source: 'station' | 'osm' | 'hotel';
   hotelData?: Hotel;
 }
+export type AmenityCategory = 'convenience' | 'supermarket' | 'transit' | 'food' | 'parking';
+
+export interface NearbyAmenity {
+  id: string;
+  name: string;
+  category: AmenityCategory;
+  lat: number;
+  lng: number;
+  distance: number; // 公尺
+}

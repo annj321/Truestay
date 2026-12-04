@@ -1,7 +1,43 @@
 'use client';
 
 import React from 'react';
-import { FavoriteHotel, Hotel, TargetLocation } from '../types/truestay';
+import {
+  AmenityCategory,
+  FavoriteHotel,
+  Hotel,
+  NearbyAmenity,
+  TargetLocation,
+} from '../types/truestay';
+function getBusTrackerUrl(address = '', lat?: number, lng?: number): string {
+  // 1. 優先用地址文字判斷
+  if (address.includes('台北') || address.includes('臺北') || address.includes('新北')) {
+    return 'https://ebus.gov.taipei/';
+  }
+  if (address.includes('桃園')) {
+    return 'https://ebus.tycg.gov.tw/ebus/';
+  }
+  if (address.includes('台中') || address.includes('臺中')) {
+    return 'https://citybus.taichung.gov.tw/';
+  }
+  if (address.includes('台南') || address.includes('臺南')) {
+    return 'https://2384.tainan.gov.tw/';
+  }
+  if (address.includes('高雄')) {
+    return 'https://ibus.tbkc.gov.tw/';
+  }
+
+  // 2. 若地址沒寫縣市或欄位為空，改用經緯度自動判斷六都
+  if (lat && lng) {
+    if (lat >= 24.92 && lat <= 25.3 && lng >= 121.35) return 'https://ebus.gov.taipei/'; // 大台北
+    if (lat >= 24.75 && lat <= 25.12 && lng >= 120.98 && lng < 121.35) return 'https://ebus.tycg.gov.tw/ebus/'; // 桃園
+    if (lat >= 24.0 && lat <= 24.45) return 'https://citybus.taichung.gov.tw/'; // 台中
+    if (lat >= 22.88 && lat <= 23.42) return 'https://2384.tainan.gov.tw/'; // 台南
+    if (lat >= 22.45 && lat < 22.88) return 'https://ibus.tbkc.gov.tw/'; // 高雄
+  }
+
+  return 'https://www.taiwanbus.tw/';
+}
+
 
 interface HotelSidebarProps {
   activeTab: 'results' | 'favorites';
@@ -17,7 +53,21 @@ interface HotelSidebarProps {
   onUpdateFavoriteNote: (hotelId: string, note: string) => void;
   onExpandPolygon: () => void;
   onClearDrawnSelection: () => void;
+  // 周邊設施雷達 Props
+  activeAmenityCategory: AmenityCategory | null;
+  nearbyAmenities: NearbyAmenity[];
+  isLoadingAmenities: boolean;
+  amenityError: string | null;
+  onSearchAmenities: (hotel: Hotel, category: AmenityCategory) => void;
 }
+
+const RADAR_BUTTONS: { key: AmenityCategory; label: string }[] = [
+  { key: 'convenience', label: '🏪 超商' },
+  { key: 'supermarket', label: '🛒 賣場' },
+  { key: 'transit', label: '🚇 交通' },
+  { key: 'food', label: '☕ 餐飲' },
+  { key: 'parking', label: '🅿️ 停車' },
+];
 
 export default function HotelSidebar({
   activeTab,
@@ -33,7 +83,119 @@ export default function HotelSidebar({
   onUpdateFavoriteNote,
   onExpandPolygon,
   onClearDrawnSelection,
+  activeAmenityCategory,
+  nearbyAmenities,
+  isLoadingAmenities,
+  amenityError,
+  onSearchAmenities,
 }: HotelSidebarProps) {
+  
+  // 共用的「周邊機能雷達」區塊（框選結果與收藏清單都能用）
+  function renderRadarSection(hotel: Hotel) {
+    return (
+      <div
+        className="mt-2.5 border-t border-slate-200/80 pt-2.5"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mb-1.5 text-[11px] font-semibold text-slate-600">
+          📡 周邊機能雷達
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {RADAR_BUTTONS.map((btn) => {
+            const isActive = activeAmenityCategory === btn.key;
+            return (
+              <button
+                key={btn.key}
+                type="button"
+                onClick={() => onSearchAmenities(hotel, btn.key)}
+                className={`rounded px-1.5 py-1 text-[11px] font-medium transition ${
+                  isActive
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'bg-white text-slate-700 border border-slate-200 hover:bg-indigo-50'
+                }`}
+              >
+                {btn.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 雷達查詢結果 */}
+        {activeAmenityCategory && (
+          <div className="mt-2 rounded bg-white/90 p-2 text-xs border border-slate-200">
+           {activeAmenityCategory === 'transit' && (
+  <div className="mb-2 flex gap-1.5">
+    <a
+      href={`https://www.google.com/maps/dir/?api=1&origin=${hotel.lat},${hotel.lng}&travelmode=transit`}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="flex-1 rounded bg-blue-50 px-2 py-1 text-center text-[11px] font-medium text-blue-700 hover:bg-blue-100"
+    >
+      🗺️ 規劃轉乘路線
+    </a>
+    <a
+      href={getBusTrackerUrl(hotel.address, hotel.lat, hotel.lng)}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="flex-1 rounded bg-emerald-50 px-2 py-1 text-center text-[11px] font-medium text-emerald-700 hover:bg-emerald-100"
+    >
+      🚌 官方即時公車
+    </a>
+  </div>
+)}
+
+            {isLoadingAmenities ? (
+              <div className="text-center text-slate-500 py-1">
+                📡 掃描周邊機能中...
+              </div>
+            ) : amenityError ? (
+              <div className="text-rose-600">{amenityError}</div>
+            ) : nearbyAmenities.length === 0 ? (
+              <div className="text-slate-500">500 公尺內查無相關設施</div>
+            ) : (
+               <>
+              <div className="mb-1.5 text-[11px] text-slate-400">
+                {activeAmenityCategory === 'food'
+                  ? `飯店周邊最近 ${nearbyAmenities.length} 間餐飲`
+                  : `周邊 500m 內共找到 ${nearbyAmenities.length} 筆`}
+              </div>
+              <ul className="max-h-36 space-y-1.5 overflow-y-auto pr-1">
+                {nearbyAmenities.map((item) => {
+                  const walkMin = Math.max(1, Math.round(item.distance / 80));
+                  const googleMapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${hotel.lat},${hotel.lng}&destination=${item.lat},${item.lng}&travelmode=walking`;
+                  return (
+                    <li
+                      key={item.id}
+                      className="flex items-center justify-between gap-1.5 border-b border-slate-100 pb-1.5 last:border-b-0 last:pb-0"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium text-slate-700" title={item.name}>
+                          {item.name}
+                        </div>
+                        <div className="text-[10px] text-slate-400">
+                          直線 {Math.round(item.distance)}m（約走 {walkMin} 分）
+                        </div>
+                      </div>
+                      <a
+                        href={googleMapsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="shrink-0 rounded bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-600 hover:bg-indigo-100"
+                      >
+                        導航 ↗
+                      </a>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="flex w-80 flex-col border-l bg-white text-slate-800">
       {/* 分頁切換列 */}
@@ -134,6 +296,7 @@ export default function HotelSidebar({
                         📏 距「{targetLocation.name}」約 {activeDistance}
                       </div>
                     )}
+                    {isSelected && renderRadarSection(h)}
                   </li>
                 );
               })}
@@ -189,6 +352,7 @@ export default function HotelSidebar({
                       className="w-full resize-none rounded border border-slate-200 bg-white p-2 text-xs text-slate-700 placeholder:text-slate-400 focus:border-rose-400 focus:outline-none"
                     />
                   </div>
+                  {isSelected && renderRadarSection(h)}
                 </li>
               );
             })}
