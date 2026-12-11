@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { useState, useEffect } from 'react';
 import {
   AmenityCategory,
   FavoriteHotel,
@@ -37,6 +38,79 @@ function getBusTrackerUrl(address = '', lat?: number, lng?: number): string {
 
   return 'https://www.taiwanbus.tw/';
 }
+function getGoogleHotelsUrl(hotelName: string, checkIn: string, checkOut: string): string {
+  const datePart = checkIn && checkOut ? ` ${checkIn} 至 ${checkOut}` : '';
+  return `https://www.google.com/travel/hotels?q=${encodeURIComponent(`${hotelName}${datePart}`)}`;
+}
+
+// Booking.com 進階版：將日期拆成年、月、日參數
+function getBookingUrl(
+  hotelName: string,
+  checkIn: string,
+  checkOut: string,
+  adults: number,
+  rooms: number
+): string {
+  let dateParams = '';
+  if (checkIn && checkOut) {
+    const [inY, inM, inD] = checkIn.split('-').map(Number);
+    const [outY, outM, outD] = checkOut.split('-').map(Number);
+    dateParams =
+      `&checkin_year=${inY}&checkin_month=${inM}&checkin_monthday=${inD}` +
+      `&checkout_year=${outY}&checkout_month=${outM}&checkout_monthday=${outD}`;
+  }
+  return `https://www.booking.com/searchresults.zh-tw.html?ss=${encodeURIComponent(hotelName)}&group_adults=${adults}&group_children=0&no_rooms=${rooms}&sb=1${dateParams}`;
+}
+
+const TRIP_CITY_IDS: Record<string, string> = {
+  台北: '617',
+  臺北: '617',
+  新北: '1441',
+  桃園: '757',
+  新竹: '1370',
+  台中: '1369',
+  臺中: '1369',
+  嘉義: '1371',
+  台南: '754',
+  臺南: '754',
+  高雄: '720',
+  屏東: '1372',
+  宜蘭: '1368',
+  花蓮: '1366',
+  台東: '1367',
+  臺東: '1367',
+  南投: '1373',
+  澎湖: '1374',
+};
+
+function getYouBikeMapUrl(lat: number, lng: number): string {
+  return `https://www.google.com/maps/search/YouBike/@${lat},${lng},16z`;
+}
+
+
+
+
+function getTripUrl(
+  address: string,
+  checkIn: string,
+  checkOut: string,
+  adults: number,
+  rooms: number
+): string {
+  const matchedKey = Object.keys(TRIP_CITY_IDS).find((city) => address.includes(city));
+  const cityParam = matchedKey ? `city=${TRIP_CITY_IDS[matchedKey]}&` : '';
+  const dates = checkIn && checkOut ? `&checkin=${checkIn}&checkout=${checkOut}` : '';
+
+  return `https://tw.trip.com/hotels/list?${cityParam}adult=${adults}&crn=${rooms}${dates}`;
+}
+
+
+
+
+function getOfficialSiteUrl(hotelName: string): string {
+  return `https://www.google.com/search?q=${encodeURIComponent(`${hotelName} 官網`)}`;
+}
+
 
 
 interface HotelSidebarProps {
@@ -89,7 +163,55 @@ export default function HotelSidebar({
   amenityError,
   onSearchAmenities,
 }: HotelSidebarProps) {
-  
+  const [checkIn, setCheckIn] = useState('');
+const [checkOut, setCheckOut] = useState('');
+const [adults, setAdults] = useState(2);
+  const [rooms, setRooms] = useState(1);
+
+// 頁面載入時讀取上次選的日期與平台
+useEffect(() => {
+  const savedIn = localStorage.getItem('truestay_checkin');
+    const savedOut = localStorage.getItem('truestay_checkout');
+    const savedAdults = localStorage.getItem('truestay_adults');
+    const savedRooms = localStorage.getItem('truestay_rooms');
+    if (savedIn) setCheckIn(savedIn);
+    if (savedOut) setCheckOut(savedOut);
+    if (savedAdults) setAdults(Number(savedAdults));
+    if (savedRooms) setRooms(Number(savedRooms));
+}, []);
+
+const handleCheckInChange = (val: string) => {
+  setCheckIn(val);
+  localStorage.setItem('truestay_checkin', val);
+  // 若退房日早於入住日，自動清空退房日防呆
+  if (checkOut && val > checkOut) {
+    setCheckOut('');
+    localStorage.removeItem('truestay_checkout');
+  }
+};
+
+const handleCheckOutChange = (val: string) => {
+  setCheckOut(val);
+  localStorage.setItem('truestay_checkout', val);
+};
+
+const handleAdultsChange = (val: number) => {
+    setAdults(val);
+    localStorage.setItem('truestay_adults', String(val));
+  };
+
+  const handleRoomsChange = (val: number) => {
+    setRooms(val);
+    localStorage.setItem('truestay_rooms', String(val));
+  };
+  const [copiedName, setCopiedName] = useState<string | null>(null);
+
+const handleCopyName = (name: string) => {
+  navigator.clipboard.writeText(name);
+  setCopiedName(name);
+  setTimeout(() => setCopiedName(null), 1500);
+};
+
   // 共用的「周邊機能雷達」區塊（框選結果與收藏清單都能用）
   function renderRadarSection(hotel: Hotel) {
     return (
@@ -97,6 +219,56 @@ export default function HotelSidebar({
         className="mt-2.5 border-t border-slate-200/80 pt-2.5"
         onClick={(e) => e.stopPropagation()}
       >
+             <div className="mb-1.5 grid grid-cols-2 gap-1.5">
+       <a
+         href={getGoogleHotelsUrl(hotel.name, checkIn, checkOut)}
+         target="_blank"
+         rel="noopener noreferrer"
+         className="rounded bg-amber-50 px-2 py-1 text-center text-[11px] font-medium text-amber-800 hover:bg-amber-100"
+       >
+         🔍 Google 比價
+       </a>
+       <a
+         href={getOfficialSiteUrl(hotel.name)}
+         target="_blank"
+         rel="noopener noreferrer"
+         className="rounded bg-slate-100 px-2 py-1 text-center text-[11px] font-medium text-slate-700 hover:bg-slate-200"
+       >
+         🌐 搜尋官網
+       </a>
+       <a
+         href={getBookingUrl(hotel.name, checkIn, checkOut, adults, rooms)}
+         target="_blank"
+         rel="noopener noreferrer"
+         className="rounded bg-blue-700 px-2 py-1 text-center text-[11px] font-medium text-white hover:bg-blue-800"
+       >
+         🏨 Booking.com
+       </a>
+       <a
+         href={getTripUrl(hotel.name)}
+         target="_blank"
+         rel="noopener noreferrer"
+          onClick={() => handleCopyName(hotel.name)}
+         className="rounded bg-sky-500 px-2 py-1 text-center text-[11px] font-medium text-white hover:bg-sky-600"
+       >
+         ✈️ Trip.com
+       </a>
+     </div>
+
+     {/* 一鍵複製飯店名稱 */}
+     <button
+       type="button"
+       onClick={() => handleCopyName(hotel.name)}
+       className="mb-1.5 w-full rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+     >
+       {copiedName === hotel.name ? '✅ 已複製飯店名稱！' : '📋 複製飯店名稱'}
+     </button>
+
+     {/* Booking 提示字 */}
+     <p className="mb-2.5 text-[10px] text-slate-400">
+      💡 Booking 若顯示無房請再按一次搜尋；點 Trip.com 會自動複製飯店名，跳轉後直接貼上即可。
+     </p>
+
         <div className="mb-1.5 text-[11px] font-semibold text-slate-600">
           📡 周邊機能雷達
         </div>
@@ -118,7 +290,19 @@ export default function HotelSidebar({
               </button>
             );
           })}
+          <a
+            href={getYouBikeMapUrl(hotel.lat, hotel.lng,hotel.name)}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => handleCopyName(hotel.name)}
+            className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-1 text-[11px] font-medium text-emerald-700 transition hover:bg-emerald-100"
+          >
+            🚲 查 YouBike
+          </a>
         </div>
+        <p className="mt-1.5 text-[10px] leading-relaxed text-slate-400">
+          💡 點「查 YouBike」會自動複製飯店名，跳轉地圖後可自行貼上設為起點查看步行時間。
+        </p>
 
         {/* 雷達查詢結果 */}
         {activeAmenityCategory && (
@@ -223,6 +407,44 @@ export default function HotelSidebar({
           ❤️ 收藏清單 ({favorites.length})
         </button>
       </div>
+     <div className="mx-3 mt-3 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs">
+      <div className="mb-1.5 font-semibold text-slate-700">📅 入住條件（選填）</div>
+      <div className="mb-1.5 grid grid-cols-2 gap-1.5">
+        <input
+          type="date"
+          value={checkIn}
+          onChange={(e) => handleCheckInChange(e.target.value)}
+          className="rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px]"
+        />
+        <input
+          type="date"
+          value={checkOut}
+          min={checkIn || undefined}
+          onChange={(e) => handleCheckOutChange(e.target.value)}
+          className="rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px]"
+        />
+      </div>
+      <div className="grid grid-cols-2 gap-1.5">
+        <select
+          value={adults}
+          onChange={(e) => handleAdultsChange(Number(e.target.value))}
+          className="rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px] text-slate-700"
+        >
+          {[1, 2, 3, 4, 5, 6].map((n) => (
+            <option key={n} value={n}>👤 {n} 位成人</option>
+          ))}
+        </select>
+        <select
+          value={rooms}
+          onChange={(e) => handleRoomsChange(Number(e.target.value))}
+          className="rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px] text-slate-700"
+        >
+          {[1, 2, 3, 4].map((n) => (
+            <option key={n} value={n}>🛏️ {n} 間房</option>
+          ))}
+        </select>
+      </div>
+    </div>
 
       {/* 分頁內容區 */}
       <div className="flex-1 overflow-y-auto p-4">
