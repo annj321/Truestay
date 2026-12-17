@@ -37,7 +37,7 @@ export interface SearchCandidate {
   source: 'station' | 'osm' | 'hotel';
   hotelData?: Hotel;
 }
-export type AmenityCategory = 'convenience' | 'supermarket' | 'transit' | 'food' | 'parking';
+export type AmenityCategory = 'convenience' | 'supermarket' | 'transit' | 'food' | 'parking'| 'youbike';
 
 export interface NearbyAmenity {
   id: string;

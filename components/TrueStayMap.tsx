@@ -33,6 +33,7 @@ const CATEGORY_EMOJI: Record<AmenityCategory, string> = {
   transit: '🚇',
   food: '☕',
   parking: '🅿️',
+  youbike: '🚲',
 };
 
 export default function TrueStayMap() {
@@ -40,6 +41,7 @@ export default function TrueStayMap() {
   const mapRef = useRef<L.Map | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const amenitiesLayerRef = useRef<L.LayerGroup | null>(null);
+  const amenityMarkersRef = useRef<Record<string, L.Marker>>({});
   const radarCircleRef = useRef<L.Circle | null>(null);
   const currentPolygonLayerRef = useRef<L.Layer | null>(null);
   const allHotelsRef = useRef<Hotel[]>([]);
@@ -71,6 +73,7 @@ export default function TrueStayMap() {
   const [nearbyAmenities, setNearbyAmenities] = useState<NearbyAmenity[]>([]);
   const [isLoadingAmenities, setIsLoadingAmenities] = useState(false);
   const [amenityError, setAmenityError] = useState<string | null>(null);
+  const [activeAmenityId, setActiveAmenityId] = useState<string | null>(null);
 
   function updateTargetLocation(next: TargetLocation | null) {
     targetLocationRef.current = next;
@@ -78,11 +81,13 @@ export default function TrueStayMap() {
   }
 
   function clearAmenityRadar() {
-    amenitiesLayerRef.current?.clearLayers();
+     amenitiesLayerRef.current?.clearLayers();
+    amenityMarkersRef.current = {};
     radarCircleRef.current?.remove();
     radarCircleRef.current = null;
     setActiveAmenityCategory(null);
     setNearbyAmenities([]);
+    setActiveAmenityId(null);
     setAmenityError(null);
     setIsLoadingAmenities(false);
   }
@@ -349,6 +354,30 @@ export default function TrueStayMap() {
       })
       .openTooltip();
   }
+    function handleSelectAmenity(item: NearbyAmenity, fromMap = false) {
+    setActiveAmenityId(item.id);
+
+    // 凸顯被點選的地圖標記並顯示名稱
+    Object.values(amenityMarkersRef.current).forEach((m) => {
+      m.setZIndexOffset(800);
+      m.closeTooltip();
+    });
+    const targetMarker = amenityMarkersRef.current[item.id];
+    if (targetMarker) {
+      targetMarker.setZIndexOffset(950);
+      targetMarker.openTooltip();
+    }
+
+    if (fromMap) {
+      setTimeout(() => {
+        document
+          .getElementById(`amenity-item-${item.id}`)
+          ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 50);
+    } else if (mapRef.current) {
+      mapRef.current.panTo([item.lat, item.lng]);
+    }
+  }
 
   // 呼叫 Overpass API 掃描飯店周邊 500m 設施
   async function handleSearchAmenities(hotel: Hotel, category: AmenityCategory) {
@@ -361,8 +390,9 @@ export default function TrueStayMap() {
     }
 
     amenitiesLayerRef.current?.clearLayers();
+    amenityMarkersRef.current = {};
+    setActiveAmenityId(null);
     radarCircleRef.current?.remove();
-
     setActiveAmenityCategory(category);
     setNearbyAmenities([]);
     setAmenityError(null);
@@ -406,12 +436,20 @@ export default function TrueStayMap() {
           iconAnchor: [12, 12],
         });
 
-        L.marker([item.lat, item.lng], { icon, zIndexOffset: 800 })
-          .bindTooltip(`${emoji} ${item.name}（${Math.round(item.distance)}m）`, {
-            direction: 'top',
-            offset: [0, -12],
-          })
-          .addTo(amenitiesLayerRef.current!);
+             const marker = L.marker([item.lat, item.lng], { icon, zIndexOffset: 800 })
+       .bindTooltip(`${emoji} ${item.name}（${Math.round(item.distance)}m）`, {
+         direction: 'top',
+         offset: [0, -12],
+       });
+
+     marker.on('click', (e) => {
+       L.DomEvent.stopPropagation(e);
+       handleSelectAmenity(item, true);
+     });
+
+     marker.addTo(amenitiesLayerRef.current!);
+     amenityMarkersRef.current[item.id] = marker;
+
       });
     } catch (err: any) {
       setAmenityError(err?.message || '查詢失敗，請稍後再試');
@@ -758,6 +796,8 @@ export default function TrueStayMap() {
           onClearDrawnSelection={clearDrawnSelection}
           activeAmenityCategory={activeAmenityCategory}
           nearbyAmenities={nearbyAmenities}
+          activeAmenityId={activeAmenityId}
+          onSelectAmenity={(item) => handleSelectAmenity(item, false)}
           isLoadingAmenities={isLoadingAmenities}
           amenityError={amenityError}
           onSearchAmenities={handleSearchAmenities}

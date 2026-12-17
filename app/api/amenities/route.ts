@@ -12,6 +12,7 @@ const CATEGORY_MAP: Record<string, string> = {
   food: 'catering',
   // 只撈汽車停車場，避開大量機車/腳踏車架拖慢速度
   parking: 'parking.cars',
+  youbike: 'rental.bicycle',
 };
 
 export async function GET(request: Request) {

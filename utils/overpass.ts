@@ -6,6 +6,7 @@ const CONVENIENCE_KEYWORDS =
 
 const MAJOR_RETAIL_KEYWORDS =
   /全聯|家樂福|carrefour|大潤發|愛買|好市多|costco|美廉社|楓康|mia c'bon|city'super|微風|新光三越|sogo|遠東|遠百|漢神|夢時代|義享|誠品|京站|環球|global mall|統一時代|秀泰|lalaport|三井|mitsui|唐吉訶德|donki|lopia|寶雅|ikea|大統|大立|明曜|att|巨城|big city|中友|廣三|老虎城|南紡|大魯閣/i;
+const YOUBIKE_KEYWORDS = /youbike|ubike|微笑單車|ibike|moovo/i;
 
 const amenityCache = new Map<string, NearbyAmenity[]>();
 
@@ -58,6 +59,8 @@ export async function fetchNearbyAmenities(
         ? '大眾運輸站點'
         : category === 'parking'
         ? '公共停車場'
+        : category === 'youbike'
+        ? 'YouBike 站點'
         : '餐飲店家';
 
     const baseName =
@@ -90,6 +93,13 @@ export async function fetchNearbyAmenities(
 
       if (!isMallOrDept && !isMajorChain) continue;
     }
+        if (category === 'youbike') {
+      const bikeText = `${baseName} ${raw.brand || ''} ${raw.network || ''} ${raw.operator || ''} ${props.name || ''}`;
+      const isPublicBike =
+        raw.bicycle_rental === 'docking_station' || YOUBIKE_KEYWORDS.test(bikeText);
+      if (!isPublicBike) continue;
+    }
+
 
     const branch = raw.branch || raw['name:branch'];
     const name =

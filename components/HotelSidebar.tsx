@@ -83,12 +83,6 @@ const TRIP_CITY_IDS: Record<string, string> = {
   澎湖: '1374',
 };
 
-function getYouBikeMapUrl(lat: number, lng: number): string {
-  return `https://www.google.com/maps/search/YouBike/@${lat},${lng},16z`;
-}
-
-
-
 
 function getTripUrl(
   address: string,
@@ -130,6 +124,8 @@ interface HotelSidebarProps {
   // 周邊設施雷達 Props
   activeAmenityCategory: AmenityCategory | null;
   nearbyAmenities: NearbyAmenity[];
+  activeAmenityId: string | null;
+  onSelectAmenity: (item: NearbyAmenity) => void;
   isLoadingAmenities: boolean;
   amenityError: string | null;
   onSearchAmenities: (hotel: Hotel, category: AmenityCategory) => void;
@@ -141,6 +137,7 @@ const RADAR_BUTTONS: { key: AmenityCategory; label: string }[] = [
   { key: 'transit', label: '🚇 交通' },
   { key: 'food', label: '☕ 餐飲' },
   { key: 'parking', label: '🅿️ 停車' },
+  { key: 'youbike', label: '🚲 YouBike' },
 ];
 
 export default function HotelSidebar({
@@ -158,9 +155,11 @@ export default function HotelSidebar({
   onExpandPolygon,
   onClearDrawnSelection,
   activeAmenityCategory,
+  activeAmenityId,
   nearbyAmenities,
   isLoadingAmenities,
   amenityError,
+  onSelectAmenity,
   onSearchAmenities,
 }: HotelSidebarProps) {
   const [checkIn, setCheckIn] = useState('');
@@ -245,7 +244,7 @@ const handleCopyName = (name: string) => {
          🏨 Booking.com
        </a>
        <a
-         href={getTripUrl(hotel.name)}
+        href={getTripUrl(hotel.address || '', checkIn, checkOut, adults, rooms)}
          target="_blank"
          rel="noopener noreferrer"
           onClick={() => handleCopyName(hotel.name)}
@@ -290,19 +289,9 @@ const handleCopyName = (name: string) => {
               </button>
             );
           })}
-          <a
-            href={getYouBikeMapUrl(hotel.lat, hotel.lng,hotel.name)}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={() => handleCopyName(hotel.name)}
-            className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-1 text-[11px] font-medium text-emerald-700 transition hover:bg-emerald-100"
-          >
-            🚲 查 YouBike
-          </a>
+                    
         </div>
-        <p className="mt-1.5 text-[10px] leading-relaxed text-slate-400">
-          💡 點「查 YouBike」會自動複製飯店名，跳轉地圖後可自行貼上設為起點查看步行時間。
-        </p>
+        
 
         {/* 雷達查詢結果 */}
         {activeAmenityCategory && (
@@ -347,13 +336,26 @@ const handleCopyName = (name: string) => {
                 {nearbyAmenities.map((item) => {
                   const walkMin = Math.max(1, Math.round(item.distance / 80));
                   const googleMapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${hotel.lat},${hotel.lng}&destination=${item.lat},${item.lng}&travelmode=walking`;
+                  const isAmenitySelected = activeAmenityId === item.id;
                   return (
                     <li
                       key={item.id}
-                      className="flex items-center justify-between gap-1.5 border-b border-slate-100 pb-1.5 last:border-b-0 last:pb-0"
+                      id={`amenity-item-${item.id}`}
+                      onClick={() => onSelectAmenity(item)}
+                      className={`flex cursor-pointer items-center justify-between gap-1.5 rounded border px-1.5 py-1.5 transition ${
+                        isAmenitySelected
+                          ? 'border-indigo-500 bg-indigo-50 ring-1 ring-indigo-400'
+                          : 'border-transparent border-b-slate-100 hover:bg-slate-50'
+                      }`}
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="truncate font-medium text-slate-700" title={item.name}>
+                        <div
+                          className={`truncate font-medium ${
+                            isAmenitySelected ? 'text-indigo-800' : 'text-slate-700'
+                          }`}
+                          title={item.name}
+                        >
+                          {isAmenitySelected ? '📍 ' : ''}
                           {item.name}
                         </div>
                         <div className="text-[10px] text-slate-400">
@@ -364,6 +366,7 @@ const handleCopyName = (name: string) => {
                         href={googleMapsUrl}
                         target="_blank"
                         rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
                         className="shrink-0 rounded bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-600 hover:bg-indigo-100"
                       >
                         導航 ↗
