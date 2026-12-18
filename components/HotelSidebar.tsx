@@ -61,6 +61,38 @@ function getBookingUrl(
   }
   return `https://www.booking.com/searchresults.zh-tw.html?ss=${encodeURIComponent(hotelName)}&group_adults=${adults}&group_children=0&no_rooms=${rooms}&sb=1${dateParams}`;
 }
+const TAIWAN_CITIES = [
+  '基隆市', '台北市', '新北市', '桃園市', '新竹市', '新竹縣', '苗栗縣',
+  '台中市', '彰化縣', '南投縣', '雲林縣', '嘉義市', '嘉義縣',
+  '台南市', '高雄市', '屏東縣',
+  '宜蘭縣', '花蓮縣', '台東縣',
+  '澎湖縣', '金門縣', '連江縣',
+];
+
+function extractCity(hotel: Pick<Hotel, 'city' | 'address'>): string {
+  const source = (hotel.city || hotel.address || '').replace(/臺/g, '台');
+
+  const exactMatch = TAIWAN_CITIES.find((city) => source.includes(city));
+  if (exactMatch) return exactMatch;
+
+  const shortMap: Record<string, string> = {
+    基隆: '基隆市', 台北: '台北市', 新北: '新北市', 桃園: '桃園市',
+    苗栗: '苗栗縣', 台中: '台中市', 彰化: '彰化縣', 南投: '南投縣',
+    雲林: '雲林縣', 台南: '台南市', 高雄: '高雄市', 屏東: '屏東縣',
+    宜蘭: '宜蘭縣', 花蓮: '花蓮縣', 台東: '台東縣', 澎湖: '澎湖縣',
+    金門: '金門縣', 馬祖: '連江縣', 連江: '連江縣',
+  };
+  const shortKey = Object.keys(shortMap).find((k) => source.includes(k));
+  return shortKey ? shortMap[shortKey] : '其他地區';
+}
+
+function extractDistrict(hotel: Pick<Hotel, 'district' | 'address'>): string {
+  if (hotel.district) return hotel.district;
+  const normalized = (hotel.address || '').replace(/臺/g, '台');
+  const match = normalized.match(/(?:市|縣)([^市縣\d\s]{1,3}(?:區|鄉|鎮|市))/);
+  return match ? match[1] : '未分類區域';
+}
+
 
 const TRIP_CITY_IDS: Record<string, string> = {
   台北: '617',
@@ -204,6 +236,42 @@ const handleAdultsChange = (val: number) => {
     localStorage.setItem('truestay_rooms', String(val));
   };
   const [copiedName, setCopiedName] = useState<string | null>(null);
+      const [selectedFavCity, setSelectedFavCity] = useState<string | null>(null);
+  const [selectedFavDistrict, setSelectedFavDistrict] = useState<string | null>(null);
+
+  const favoritesByCity = favorites.reduce<Record<string, FavoriteHotel[]>>((acc, hotel) => {
+    const city = extractCity(hotel);
+    if (!acc[city]) acc[city] = [];
+    acc[city].push(hotel);
+    return acc;
+  }, {});
+
+  const favoriteCities = Object.keys(favoritesByCity).sort((a, b) => {
+    const idxA = TAIWAN_CITIES.indexOf(a);
+    const idxB = TAIWAN_CITIES.indexOf(b);
+    return (idxA === -1 ? 999 : idxA) - (idxB === -1 ? 999 : idxB);
+  });
+
+  const activeFavCity =
+    selectedFavCity && favoritesByCity[selectedFavCity]?.length
+      ? selectedFavCity
+      : null;
+
+  const cityHotels = activeFavCity ? favoritesByCity[activeFavCity] : [];
+  const districtCounts = cityHotels.reduce<Record<string, number>>((acc, h) => {
+    const dist = extractDistrict(h);
+    acc[dist] = (acc[dist] || 0) + 1;
+    return acc;
+  }, {});
+  const availableDistricts = Object.keys(districtCounts);
+  const activeFavDistrict =
+    selectedFavDistrict && districtCounts[selectedFavDistrict]
+      ? selectedFavDistrict
+      : null;
+  const displayedCityHotels = activeFavDistrict
+    ? cityHotels.filter((h) => extractDistrict(h) === activeFavDistrict)
+    : cityHotels;
+
 
 const handleCopyName = (name: string) => {
   navigator.clipboard.writeText(name);
@@ -398,9 +466,13 @@ const handleCopyName = (name: string) => {
         >
           🔍 框選結果 ({selectedHotels.length})
         </button>
-        <button
+                <button
           type="button"
-          onClick={() => onTabChange('favorites')}
+          onClick={() => {
+            onTabChange('favorites');
+            setSelectedFavCity(null);
+            setSelectedFavDistrict(null);
+          }}
           className={`flex-1 py-2.5 text-center transition ${
             activeTab === 'favorites'
               ? 'border-b-2 border-rose-500 bg-white text-rose-600'
@@ -527,61 +599,143 @@ const handleCopyName = (name: string) => {
               })}
             </ul>
           )
-        ) : favorites.length === 0 ? (
+                ) : favorites.length === 0 ? (
           <p className="text-sm text-slate-500">
             目前還沒有收藏任何飯店。點擊飯店卡片右上角的 🤍 即可加入收藏，並記錄個人優缺點筆記！
           </p>
-        ) : (
-          <ul className="space-y-3">
-            {favorites.map((h) => {
-              const isSelected = activeHotelId === h.id;
+        ) : !activeFavCity ? (
+          /* 第一層：只顯示有收藏的縣市資料夾 */
+          <div className="space-y-2">
+            <div className="mb-2 text-xs font-medium text-slate-500">
+              共收藏 {favoriteCities.length} 個縣市、{favorites.length} 間旅宿
+            </div>
+            {favoriteCities.map((city) => {
+              const count = favoritesByCity[city].length;
               return (
-                <li
-                  key={h.id}
-                  onClick={() => onSelectHotel(h)}
-                  className={`cursor-pointer rounded border p-3 transition ${
-                    isSelected
-                      ? 'border-rose-400 bg-rose-50/60 ring-1 ring-rose-400'
-                      : 'hover:bg-slate-50'
-                  }`}
+                <button
+                  key={city}
+                  type="button"
+                  onClick={() => {
+                    setSelectedFavCity(city);
+                    setSelectedFavDistrict(null);
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg border border-slate-200 bg-white px-3.5 py-3 text-left transition hover:border-rose-300 hover:bg-rose-50/50"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="font-semibold text-sm">{h.name}</div>
-                    <button
-                      type="button"
-                      onClick={(e) => onToggleFavorite(h, e)}
-                      title="移除收藏"
-                      className="shrink-0 text-base leading-none transition hover:scale-110"
-                    >
-                      ❤️
-                    </button>
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-base">📁</span>
+                    <span className="text-sm font-semibold text-slate-800">{city}</span>
                   </div>
-                  <div className="mt-1 text-xs text-slate-500">{h.address}</div>
-                  {h.parking && (
-                    <div className="mt-1 text-xs text-emerald-700">
-                      🅿️ {h.parking}
-                    </div>
-                  )}
-                  {isSelected && activeDistance && targetLocation && (
-                    <div className="mt-2 inline-block rounded bg-emerald-600 px-2 py-0.5 text-xs font-medium text-white">
-                      📏 距「{targetLocation.name}」約 {activeDistance}
-                    </div>
-                  )}
-
-                  <div className="mt-2.5" onClick={(e) => e.stopPropagation()}>
-                    <textarea
-                      value={h.note}
-                      onChange={(e) => onUpdateFavoriteNote(h.id, e.target.value)}
-                      placeholder="記錄優點、房價或備註（自動存檔）..."
-                      rows={2}
-                      className="w-full resize-none rounded border border-slate-200 bg-white p-2 text-xs text-slate-700 placeholder:text-slate-400 focus:border-rose-400 focus:outline-none"
-                    />
+                  <div className="flex items-center gap-1.5">
+                    <span className="rounded-full bg-rose-100 px-2 py-0.5 text-xs font-semibold text-rose-600">
+                      {count} 間
+                    </span>
+                    <span className="text-slate-400">›</span>
                   </div>
-                  {isSelected && renderRadarSection(h)}
-                </li>
+                </button>
               );
             })}
-          </ul>
+          </div>
+        ) : (
+          /* 第二層：點進該縣市後顯示的收藏旅宿 */
+          <div>
+            <div className="mb-3 flex items-center justify-between border-b border-slate-200 pb-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedFavCity(null);
+                  setSelectedFavDistrict(null);
+                }}
+                className="flex items-center gap-1 rounded px-2 py-1 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
+              >
+                ← 返回縣市
+              </button>
+              <div className="text-xs font-bold text-rose-600">
+                📍 {activeFavCity}（{favoritesByCity[activeFavCity].length} 間）
+              </div>
+            </div>
+            {availableDistricts.length > 0 && (
+              <div className="mb-3 flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedFavDistrict(null)}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                    !activeFavDistrict
+                      ? 'bg-rose-500 text-white shadow-sm'
+                      : 'border border-slate-200 bg-white text-slate-600 hover:bg-rose-50'
+                  }`}
+                >
+                  全部 ({cityHotels.length})
+                </button>
+                {availableDistricts.map((dist) => {
+                  const isActive = activeFavDistrict === dist;
+                  return (
+                    <button
+                      key={dist}
+                      type="button"
+                      onClick={() => setSelectedFavDistrict(isActive ? null : dist)}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                        isActive
+                          ? 'bg-rose-500 text-white shadow-sm'
+                          : 'border border-slate-200 bg-white text-slate-600 hover:bg-rose-50'
+                      }`}
+                    >
+                      {dist} ({districtCounts[dist]})
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <ul className="space-y-3">
+              {displayedCityHotels.map((h) => {
+                const isSelected = activeHotelId === h.id;
+                return (
+                  <li
+                    key={h.id}
+                    onClick={() => onSelectHotel(h)}
+                    className={`cursor-pointer rounded border p-3 transition ${
+                      isSelected
+                        ? 'border-rose-400 bg-rose-50/60 ring-1 ring-rose-400'
+                        : 'hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="font-semibold text-sm">{h.name}</div>
+                      <button
+                        type="button"
+                        onClick={(e) => onToggleFavorite(h, e)}
+                        title="移除收藏"
+                        className="shrink-0 text-base leading-none transition hover:scale-110"
+                      >
+                        ❤️
+                      </button>
+                    </div>
+                    <div className="mt-1 text-xs text-slate-500">{h.address}</div>
+                    {h.parking && (
+                      <div className="mt-1 text-xs text-emerald-700">
+                        🅿️ {h.parking}
+                      </div>
+                    )}
+                    {isSelected && activeDistance && targetLocation && (
+                      <div className="mt-2 inline-block rounded bg-emerald-600 px-2 py-0.5 text-xs font-medium text-white">
+                        📏 距「{targetLocation.name}」約 {activeDistance}
+                      </div>
+                    )}
+
+                    <div className="mt-2.5" onClick={(e) => e.stopPropagation()}>
+                      <textarea
+                        value={h.note}
+                        onChange={(e) => onUpdateFavoriteNote(h.id, e.target.value)}
+                        placeholder="記錄優點、房價或備註（自動存檔）..."
+                        rows={2}
+                        className="w-full resize-none rounded border border-slate-200 bg-white p-2 text-xs text-slate-700 placeholder:text-slate-400 focus:border-rose-400 focus:outline-none"
+                      />
+                    </div>
+                    {isSelected && renderRadarSection(h)}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
         )}
       </div>
     </div>

@@ -2,11 +2,14 @@ export interface Hotel {
   id: string;
   name: string;
   address: string;
+  city?: string;
+  district?: string;
   lat: number;
   lng: number;
   parking?: string;
   picture?: string;
 }
+
 
 export interface FavoriteHotel extends Hotel {
   note: string;

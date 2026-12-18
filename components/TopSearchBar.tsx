@@ -15,6 +15,10 @@ interface TopSearchBarProps {
   allMatchedHotels: Hotel[];
   onShowAllMatchedHotels: () => void;
   status: string;
+   userEmail: string | null;
+  isSyncingFavorites: boolean;
+  onOpenAuthModal: () => void;
+  onSignOut: () => void;
 }
 
 export default function TopSearchBar({
@@ -29,6 +33,10 @@ export default function TopSearchBar({
   allMatchedHotels,
   onShowAllMatchedHotels,
   status,
+  userEmail,
+  isSyncingFavorites,
+  onOpenAuthModal,
+  onSignOut,
 }: TopSearchBarProps) {
   return (
     <div className="relative z-[1100] flex flex-wrap items-center justify-between gap-3 bg-slate-900 px-4 py-3 text-white">
@@ -115,7 +123,32 @@ export default function TopSearchBar({
         )}
       </div>
 
-      <div className="text-xs text-slate-300">{status}</div>
+            <div className="flex items-center gap-3">
+        <div className="hidden text-xs text-slate-300 xl:block">{status}</div>
+
+        {userEmail ? (
+          <div className="flex items-center gap-2 rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs">
+            <span className="max-w-[140px] truncate text-slate-200" title={userEmail}>
+              {isSyncingFavorites ? '☁️ 同步中...' : `👤 ${userEmail}`}
+            </span>
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="rounded bg-slate-700 px-2 py-0.5 text-[11px] font-medium text-slate-200 transition hover:bg-rose-600 hover:text-white"
+            >
+              登出
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={onOpenAuthModal}
+            className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500"
+          >
+            👤 登入 / 同步收藏
+          </button>
+        )}
+      </div>
     </div>
   );
 }

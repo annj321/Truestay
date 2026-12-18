@@ -6,6 +6,9 @@ import 'leaflet/dist/leaflet.css';
 import '@geoman-io/leaflet-geoman-free';
 import '@geoman-io/leaflet-geoman-free/dist/leaflet-geoman.css';
 import * as turf from '@turf/turf';
+import type { User } from '@supabase/supabase-js';
+import { supabase } from '../utils/supabase';
+import AuthModal from './AuthModal';
 
 import {
   AmenityCategory,
@@ -35,6 +38,38 @@ const CATEGORY_EMOJI: Record<AmenityCategory, string> = {
   parking: '🅿️',
   youbike: '🚲',
 };
+function favoriteToRow(userId: string, fav: FavoriteHotel) {
+  return {
+    user_id: userId,
+    hotel_id: fav.id,
+    name: fav.name,
+    address: fav.address,
+    city: fav.city ?? null,
+    district: fav.district ?? null,
+    lat: fav.lat,
+    lng: fav.lng,
+    parking: fav.parking ?? '',
+    picture: fav.picture ?? '',
+    note: fav.note ?? '',
+    saved_at: fav.savedAt,
+  };
+}
+
+function rowToFavorite(row: any): FavoriteHotel {
+  return {
+    id: row.hotel_id,
+    name: row.name,
+    address: row.address || '',
+    city: row.city || undefined,
+    district: row.district || undefined,
+    lat: row.lat,
+    lng: row.lng,
+    parking: row.parking || '',
+    picture: row.picture || '',
+    note: row.note || '',
+    savedAt: Number(row.saved_at) || Date.now(),
+  };
+}
 
 export default function TrueStayMap() {
   const mapContainerRef = useRef<HTMLDivElement>(null);
@@ -66,7 +101,10 @@ export default function TrueStayMap() {
   const [targetLocation, setTargetLocation] = useState<TargetLocation | null>(null);
   const [activeHotelId, setActiveHotelId] = useState<string | null>(null);
   const [activeDistance, setActiveDistance] = useState<string | null>(null);
-
+  const [user, setUser] = useState<User | null>(null);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [isSyncingFavorites, setIsSyncingFavorites] = useState(false);
+  const noteSaveTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   // 周邊設施雷達狀態
   const [activeAmenityCategory, setActiveAmenityCategory] =
     useState<AmenityCategory | null>(null);
@@ -93,39 +131,160 @@ export default function TrueStayMap() {
   }
 
   // 載入已儲存的收藏清單（localStorage）
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(FAVORITES_STORAGE_KEY);
-      if (saved) setFavorites(JSON.parse(saved));
-    } catch (err) {
-      console.error('讀取收藏清單失敗', err);
-    }
-  }, []);
-
-  function persistFavorites(next: FavoriteHotel[]) {
-    setFavorites(next);
+    function persistLocalFavorites(next: FavoriteHotel[]) {
     try {
       localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(next));
     } catch (err) {
-      console.error('儲存收藏清單失敗', err);
+      console.error('儲存本機收藏清單失敗', err);
     }
   }
 
-  function toggleFavorite(hotel: Hotel, e: React.MouseEvent) {
+    // 1. 只負責監聽登入狀態（不在此處直接查資料庫，避免 Supabase 認證鎖衝突）
+  useEffect(() => {
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'TOKEN_REFRESHED') return;
+      setUser((prev) => {
+        const next = session?.user ?? null;
+        return prev?.id === next?.id ? prev : next;
+      });
+    });
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  // 2. 當登入帳號變化時，再同步雲端／本機收藏
+  useEffect(() => {
+    let mounted = true;
+
+    async function syncUserFavorites(currentUser: User | null) {
+      if (!currentUser) {
+        try {
+          const saved = localStorage.getItem(FAVORITES_STORAGE_KEY);
+          if (mounted) setFavorites(saved ? JSON.parse(saved) : []);
+        } catch {
+          if (mounted) setFavorites([]);
+        }
+        return;
+      }
+
+      setIsSyncingFavorites(true);
+      try {
+        const { data, error } = await supabase
+          .from('favorites')
+          .select('*')
+          .eq('user_id', currentUser.id)
+          .order('saved_at', { ascending: false });
+
+        if (error) throw error;
+
+        const cloudFavs: FavoriteHotel[] = (data || []).map(rowToFavorite);
+        const cloudIds = new Set(cloudFavs.map((f) => f.id));
+
+        let localFavs: FavoriteHotel[] = [];
+        try {
+          const saved = localStorage.getItem(FAVORITES_STORAGE_KEY);
+          if (saved) localFavs = JSON.parse(saved);
+        } catch {}
+
+        const toUpload = localFavs.filter((f) => !cloudIds.has(f.id));
+        if (toUpload.length > 0) {
+          const { error: uploadErr } = await supabase
+            .from('favorites')
+            .upsert(
+              toUpload.map((f) => favoriteToRow(currentUser.id, f)),
+              { onConflict: 'user_id,hotel_id' }
+            );
+          if (uploadErr) throw uploadErr;
+          localStorage.removeItem(FAVORITES_STORAGE_KEY);
+        } else if (localFavs.length > 0) {
+          localStorage.removeItem(FAVORITES_STORAGE_KEY);
+        }
+
+        const merged = [...toUpload, ...cloudFavs].sort(
+          (a, b) => b.savedAt - a.savedAt
+        );
+        if (mounted) setFavorites(merged);
+      } catch (err: any) {
+        const msg = err?.message || err?.error_description || JSON.stringify(err);
+        console.error(`同步雲端收藏失敗：${msg} (code: ${err?.code || 'unknown'})`);
+      } finally {
+        if (mounted) setIsSyncingFavorites(false);
+      }
+    }
+
+    syncUserFavorites(user);
+
+    return () => {
+      mounted = false;
+    };
+  }, [user]);
+
+
+  async function handleSignOut() {
+    await supabase.auth.signOut();
+    setStatus('已登出帳號');
+  }
+
+  async function toggleFavorite(hotel: Hotel, e: React.MouseEvent) {
     e.stopPropagation();
     const exists = favorites.some((f) => f.id === hotel.id);
+
     if (exists) {
-      persistFavorites(favorites.filter((f) => f.id !== hotel.id));
+      const next = favorites.filter((f) => f.id !== hotel.id);
+      setFavorites(next);
+      if (user) {
+        const { error } = await supabase
+          .from('favorites')
+          .delete()
+          .eq('user_id', user.id)
+          .eq('hotel_id', hotel.id);
+        if (error) console.error('雲端移除收藏失敗', error);
+      } else {
+        persistLocalFavorites(next);
+      }
     } else {
-      persistFavorites([{ ...hotel, note: '', savedAt: Date.now() }, ...favorites]);
+      const newFav: FavoriteHotel = { ...hotel, note: '', savedAt: Date.now() };
+      const next = [newFav, ...favorites];
+      setFavorites(next);
+      if (user) {
+        const { error } = await supabase
+          .from('favorites')
+          .upsert(favoriteToRow(user.id, newFav), {
+            onConflict: 'user_id,hotel_id',
+          });
+        if (error) console.error('雲端新增收藏失敗', error);
+      } else {
+        persistLocalFavorites(next);
+      }
     }
   }
 
   function updateFavoriteNote(hotelId: string, note: string) {
-    persistFavorites(
-      favorites.map((f) => (f.id === hotelId ? { ...f, note } : f))
-    );
+    const next = favorites.map((f) => (f.id === hotelId ? { ...f, note } : f));
+    setFavorites(next);
+
+    if (!user) {
+      persistLocalFavorites(next);
+      return;
+    }
+
+    if (noteSaveTimersRef.current[hotelId]) {
+      clearTimeout(noteSaveTimersRef.current[hotelId]);
+    }
+    noteSaveTimersRef.current[hotelId] = setTimeout(async () => {
+      const { error } = await supabase
+        .from('favorites')
+        .update({ note })
+        .eq('user_id', user.id)
+        .eq('hotel_id', hotelId);
+      if (error) console.error('雲端更新筆記失敗', error);
+    }, 600);
   }
+
 
   useEffect(() => {
     isPlacingPinRef.current = isPlacingPin;
@@ -147,20 +306,38 @@ export default function TrueStayMap() {
           raw?.XML_Head?.Infos?.Info ||
           (Array.isArray(raw) ? raw : []);
 
-        const parsed: Hotel[] = list
+                const parsed: Hotel[] = list
           .map((item: any, idx: number) => {
             const lat = Number(item.PositionLat ?? item.Position?.PositionLat ?? item.Py);
             const lng = Number(item.PositionLon ?? item.Position?.PositionLon ?? item.Px);
             if (!lat || !lng || isNaN(lat) || isNaN(lng)) return null;
 
+            const rawCity = (item.PostalAddress?.City || item.Region || '').trim();
+            const rawDistrict = (item.PostalAddress?.Town || item.Town || '').trim();
+            const rawStreet = (
+              item.PostalAddress?.StreetAddress ||
+              item.Add ||
+              item.Address ||
+              ''
+            ).trim();
+
+            let fullAddress = rawStreet || '無地址資料';
+            if (rawStreet) {
+              const normStreet = rawStreet.replace(/臺/g, '台');
+              const normCity = rawCity.replace(/臺/g, '台');
+              const prefixCity = rawCity && !normStreet.includes(normCity) ? rawCity : '';
+              const prefixDistrict = rawDistrict && !rawStreet.includes(rawDistrict) ? rawDistrict : '';
+              fullAddress = `${prefixCity}${prefixDistrict}${rawStreet}`;
+            } else if (rawCity || rawDistrict) {
+              fullAddress = `${rawCity}${rawDistrict}`;
+            }
+
             return {
               id: item.HotelID || item.Id || String(idx),
               name: item.HotelName || item.Name || '未命名旅宿',
-              address:
-                item.PostalAddress?.StreetAddress ||
-                item.Add ||
-                item.Address ||
-                '無地址資料',
+              address: fullAddress,
+              city: rawCity.replace(/臺/g, '台') || undefined,
+              district: rawDistrict || undefined,
               lat,
               lng,
               parking: item.ParkingInfo || item.Parkinginfo || '',
@@ -170,6 +347,37 @@ export default function TrueStayMap() {
           .filter(Boolean);
 
         allHotelsRef.current = parsed;
+
+        // 自動補齊舊收藏（localStorage）缺少的縣市、行政區與完整地址
+        const hotelMap = new Map(parsed.map((h) => [h.id, h]));
+        setFavorites((prev) => {
+          let changed = false;
+          const updated = prev.map((fav) => {
+            const latest = hotelMap.get(fav.id);
+            if (!latest) return fav;
+            if (
+              fav.address !== latest.address ||
+              fav.city !== latest.city ||
+              fav.district !== latest.district
+            ) {
+              changed = true;
+              return {
+                ...fav,
+                address: latest.address,
+                city: latest.city,
+                district: latest.district,
+              };
+            }
+            return fav;
+          });
+          if (changed) {
+            try {
+              localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(updated));
+            } catch {}
+            return updated;
+          }
+          return prev;
+        });
         setStatus(`已載入 ${parsed.length.toLocaleString()} 筆合法旅宿！請輸入地標或手動放地標。`);
       } catch (err) {
         console.error(err);
@@ -775,6 +983,10 @@ export default function TrueStayMap() {
         allMatchedHotels={allMatchedHotels}
         onShowAllMatchedHotels={handleShowAllMatchedHotels}
         status={status}
+        userEmail={user?.email ?? null}
+        isSyncingFavorites={isSyncingFavorites}
+        onOpenAuthModal={() => setIsAuthModalOpen(true)}
+        onSignOut={handleSignOut}
       />
 
       <div className="flex flex-1 overflow-hidden">
@@ -803,6 +1015,10 @@ export default function TrueStayMap() {
           onSearchAmenities={handleSearchAmenities}
         />
       </div>
+       <AuthModal
+        isOpen={isAuthModalOpen}
+        onClose={() => setIsAuthModalOpen(false)}
+      />
     </div>
   );
 }
